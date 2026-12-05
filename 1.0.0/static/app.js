@@ -7,6 +7,7 @@ let editingId = null;
 let lastScrapedCover = '';
 let lastScrapedCoverUrl = '';
 let lastScrapedSource = '';
+let scrapeCandidates = [];
 let actressOptions = [];
 const isAdmin = document.body.dataset.isAdmin === '1';
 let lastDate = document.body.dataset.lastDate || '';
@@ -481,6 +482,8 @@ function openModal(id = null) {
   lastScrapedCover = '';
   lastScrapedCoverUrl = '';
   lastScrapedSource = '';
+  scrapeCandidates = [];
+  if ($('scrapeCandidates')) { $('scrapeCandidates').hidden = true; $('scrapeCandidates').innerHTML = ''; }
   $('modalTitle').textContent = id ? '编辑影片' : '录入影片';
   $('fetchStatus').hidden = true;
   $('preview').hidden = true;
@@ -553,6 +556,84 @@ function showPreview(data) {
   if (data.source) parts.push('来源：' + data.source);
   $('previewMeta').textContent = parts.join('　');
   $('preview').hidden = false;
+}
+
+// 同番号搜到多个版本时，列出「封面 + 年份」卡片，点选即替换标题/演员/发行时间/封面
+function renderScrapeCandidates() {
+  const box = $('scrapeCandidates');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!scrapeCandidates.length) { box.hidden = true; return; }
+
+  const head = document.createElement('div');
+  head.className = 'scrape-cand-head';
+  const title = document.createElement('b');
+  title.textContent = `找到 ${scrapeCandidates.length} 个同番号结果（${$('fCode').value.trim()}）`;
+  const hint = document.createElement('span');
+  hint.textContent = '点封面切换使用';
+  head.append(title, hint);
+  box.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'scrape-cand-list';
+  scrapeCandidates.forEach((c, i) => {
+    const card = document.createElement('div');
+    card.className = 'scrape-cand' + (c.is_default ? ' active' : '');
+    const img = document.createElement('img');
+    if (c.cover_path) {
+      img.src = '/covers/' + encodeURIComponent(c.cover_path) + '?t=' + Date.now();
+    } else if (c.cover_url) {
+      img.src = c.cover_url;
+      img.setAttribute('referrerpolicy', 'no-referrer');
+    }
+    img.alt = '候选封面';
+    card.appendChild(img);
+    if (c.is_default) {
+      const badge = document.createElement('span');
+      badge.className = 'scrape-cand-badge';
+      badge.textContent = '当前使用';
+      card.appendChild(badge);
+    }
+    const year = document.createElement('span');
+    year.className = 'scrape-cand-year';
+    year.textContent = (c.release_date || '').slice(0, 4) ? `${c.release_date.slice(0, 4)} 年` : '未知年份';
+    card.appendChild(year);
+    const date = document.createElement('div');
+    date.className = 'scrape-cand-date';
+    date.textContent = c.release_date ? `发行：${c.release_date}` : '发行：未标注';
+    card.appendChild(date);
+    const t = document.createElement('div');
+    t.className = 'scrape-cand-title';
+    t.textContent = c.title || '（未抓到标题）';
+    card.appendChild(t);
+    const src = document.createElement('div');
+    src.className = 'scrape-cand-src';
+    src.textContent = '来源：' + (c.source || 'scrape');
+    card.appendChild(src);
+    card.addEventListener('click', () => applyScrapeCandidate(i));
+    list.appendChild(card);
+  });
+  box.appendChild(list);
+  box.hidden = false;
+}
+
+function applyScrapeCandidate(i) {
+  const c = scrapeCandidates[i];
+  if (!c) return;
+  $('fTitle').value = c.title || '';
+  $('fActress').value = (c.actress || []).join(', ');
+  $('fRelease').value = c.release_date || '';
+  lastScrapedCover = c.cover_path || '';
+  lastScrapedCoverUrl = c.cover_url || '';
+  lastScrapedSource = c.source || '';
+  showPreview(c);
+  scrapeCandidates.forEach((x, j) => { x.is_default = (j === i); });
+  renderScrapeCandidates();
+  loadCandidatesForCurrentActress();
+  const status = $('fetchStatus');
+  if (!status.hidden && status.textContent.includes('已抓取')) {
+    status.textContent = `已切换为 ${c.release_date || '未标注日期'} 的结果，请核对并补录字段。`;
+  }
 }
 
 // 抓取到的演员名如果有多个写法，列出来让用户手动点选（中文名排在最前）
@@ -641,6 +722,8 @@ async function doFetch() {
   lastScrapedCover = d.cover_path || '';
   lastScrapedCoverUrl = d.cover_url || '';
   lastScrapedSource = d.source || '';
+  scrapeCandidates = d.candidates || [];
+  renderScrapeCandidates();
   showPreview(d);
 
   const filled = [d.title && '标题', d.actress?.length && '演员', d.release_date && '发行时间'].filter(Boolean);
@@ -648,6 +731,9 @@ async function doFetch() {
   status.textContent = filled.length
     ? `已抓取：${filled.join('、')}${errs}。请核对并补录左侧字段。`
     : `未抓到信息${errs}，请手动填写。`;
+  if (scrapeCandidates.length > 1) {
+    status.textContent += `（发现 ${scrapeCandidates.length} 个同番号结果，可点封面切换）`;
+  }
   if (!filled.length) status.classList.add('error');
 }
 
