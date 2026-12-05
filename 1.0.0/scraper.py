@@ -659,41 +659,15 @@ def fetch_dmm(code):
     raise RuntimeError(" / ".join(errors) or "DMM 未找到有效数据")
 
 
-def fetch_airav(code):
-    """airav.io 中文站：搜索页按番号定位 → 详情页取简体标题/日期/封面。
-
-    凤凰城机房出口原生可达（无 Cloudflare 挑战），走指纹请求更稳。
-    该站演员名混在标题里而非独立链接，不主动猜演员，交由 javdb 等源提供。
-    """
-    r = _impersonate_get(f"{AIRAV_BASE}/search_result?kw={code}")
-    soup = BeautifulSoup(r.text, "lxml")
-    target = ""
-    fallback = ""
-    for card in soup.select("div.oneVideo"):
-        link = card.select_one('a[href*="/video?hid="]')
-        if not link:
-            continue
-        title_text = card.get_text(" ", strip=True)
-        # 番号需独立成词，避免相似编号误命中
-        if not re.search(r"(?<![A-Za-z0-9])" + re.escape(code) + r"(?![A-Za-z0-9])",
-                         title_text, re.I):
-            continue
-        # "无码流出"等衍生版本标题虽同但封面/编号不同，仅作兜底
-        if re.search(r"无码|無碼|流出|破解", title_text):
-            fallback = fallback or link.get("href", "")
-            continue
-        target = link.get("href", "")
-        break
-    target = target or fallback
-    if not target:
-        raise RuntimeError("airav 未找到匹配番号的结果")
-
-    s2 = BeautifulSoup(_impersonate_get(_abs_url(target, AIRAV_ROOT)).text, "lxml")
+def _parse_airav_detail(html, code=""):
+    """解析 airav 详情页的标题/日期/封面，供多候选复用。"""
+    s2 = BeautifulSoup(html, "lxml")
     title = ""
     og = s2.select_one('meta[property="og:title"]')
     if og and og.get("content"):
         title = re.sub(r"\s*-\s*airav\.io\s*$", "", og["content"].strip(), flags=re.I)
-        title = re.sub(r"^\s*" + re.escape(code) + r"\s*", "", title, flags=re.I).strip()
+        if code:
+            title = re.sub(r"^\s*" + re.escape(code) + r"\s*", "", title, flags=re.I).strip()
     cover = _extract_cover_url(s2, AIRAV_BASE)
     # 日期在 div.video-item 的时钟图标旁（形如 "2020-01-09 00:00:00"）
     date = ""
@@ -705,6 +679,77 @@ def fetch_airav(code):
     if not (title or cover or date):
         raise RuntimeError("airav 详情页无有效字段")
     return {"title": title, "actress": [], "release_date": date, "cover_url": cover}
+
+
+def fetch_airav(code):
+    """airav.io 中文站：搜索页按番号定位 → 详情页取简体标题/日期/封面。
+
+    同一番号在搜索页可能有多条（不同发行日期的版本），全部返回为候选，
+    由前端列出封面与年份让用户选择；正常版本优先，"无码流出"等衍生版兜底。
+    凤凰城机房出口原生可达（无 Cloudflare 挑战），走指纹请求更稳。
+    该站演员名混在标题里而非独立链接，不主动猜演员，交由 javdb 等源提供。
+    """
+    r = _impersonate_get(f"{AIRAV_BASE}/search_result?kw={code}")
+    soup = BeautifulSoup(r.text, "lxml")
+    matches = []
+    for card in soup.select("div.oneVideo"):
+        link = card.select_one('a[href*="/video?hid="]')
+        if not link:
+            continue
+        title_text = card.get_text(" ", strip=True)
+        # 番号需独立成词，避免相似编号误命中
+        if not re.search(r"(?<![A-Za-z0-9])" + re.escape(code) + r"(?![A-Za-z0-9])",
+                         title_text, re.I):
+            continue
+        is_fallback = bool(re.search(r"无码|無碼|流出|破解", title_text))
+        img = card.select_one("img")
+        raw_cover = ""
+        if img:
+            for attr in ("data-src", "data-original", "data-lazy-src", "src"):
+                if img.get(attr):
+                    raw_cover = img.get(attr)
+                    break
+        cover = _abs_url(raw_cover, AIRAV_ROOT) if raw_cover else ""
+        m = DATE_RE.search(title_text)
+        date = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else ""
+        card_title = ""
+        if img and img.get("alt"):
+            card_title = img.get("alt")
+        elif link.get("title"):
+            card_title = link.get("title")
+        else:
+            card_title = title_text
+        card_title = re.sub(r"\s*-\s*airav\.io\s*$", "", card_title.strip(), flags=re.I)
+        card_title = re.sub(r"^\s*" + re.escape(code) + r"\s*", "", card_title, flags=re.I).strip()
+        matches.append({
+            "href": _abs_url(link.get("href", ""), AIRAV_ROOT),
+            "title": card_title, "release_date": date,
+            "cover_url": cover, "fallback": is_fallback,
+        })
+    if not matches:
+        raise RuntimeError("airav 未找到匹配番号的结果")
+
+    # 正常版本优先，衍生版本兜底；最多取 4 条，避免搜索页结果过多拖慢刮削
+    ordered = [m for m in matches if not m["fallback"]] + [m for m in matches if m["fallback"]]
+    candidates = []
+    for m in ordered[:4]:
+        if not m["href"]:
+            continue
+        try:
+            detail = _parse_airav_detail(_impersonate_get(m["href"]).text, code)
+            detail["title"] = detail["title"] or m["title"]
+            detail["release_date"] = detail["release_date"] or m["release_date"]
+            detail["cover_url"] = detail["cover_url"] or m["cover_url"]
+        except Exception:
+            detail = {"title": m["title"], "actress": [],
+                      "release_date": m["release_date"], "cover_url": m["cover_url"]}
+        detail["source"] = "airav"
+        candidates.append(detail)
+    if not candidates:
+        raise RuntimeError("airav 详情页无有效字段")
+    primary = dict(candidates[0])
+    primary["candidates"] = candidates
+    return primary
 
 
 def fetch_carib(code):
@@ -875,6 +920,87 @@ def download_cover(url, code):
     return "", last_err
 
 
+def _collect_candidates(results, merged, code, primary_cover_path=""):
+    """把各站点（含 airav 搜索页同番号多条）结果按「发行日期 + 标题」归组，
+    生成前端可点选的候选列表；同一版本的不同来源会合并来源名与演员写法。
+    """
+    order = []
+    groups = {}
+
+    def key_of(d):
+        date = (d.get("release_date") or "").strip()
+        title = re.sub(r"\s+", " ", (d.get("title") or "").strip())[:16]
+        if date or title:
+            return (date, title.lower())
+        return ("", d.get("cover_url", ""))
+
+    for site, data, err in results:
+        if err or not data:
+            continue
+        entries = data.get("candidates") or [data]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            key = key_of(entry)
+            if key not in groups:
+                groups[key] = {"sources": [], "by_site": {}, "actress_all": []}
+                order.append(key)
+            g = groups[key]
+            if site not in g["sources"]:
+                g["sources"].append(site)
+            g["by_site"][site] = entry
+            for a in (entry.get("actress_all") or entry.get("actress") or []):
+                if a and a not in g["actress_all"]:
+                    g["actress_all"].append(a)
+
+    source_order = ("javdb", "airav", "javbus", "carib", "missav", "avbase", "dmm")
+    out = []
+    for idx, key in enumerate(order[:6]):
+        g = groups[key]
+        by = g["by_site"]
+
+        def first(field):
+            for site in source_order:
+                value = by.get(site, {}).get(field)
+                if value:
+                    return value
+            return ""
+
+        title = first("title")
+        date = first("release_date")
+        cover_url = first("cover_url")
+        actress = []
+        for site in source_order:
+            names = [to_chinese(a) for a in by.get(site, {}).get("actress", [])]
+            names = [n for n in names if n]
+            if names:
+                actress = names
+                break
+        cover_path = ""
+        if cover_url and cover_url == merged.get("cover_url"):
+            cover_path = primary_cover_path
+        elif cover_url:
+            cover_path, _ = download_cover(cover_url, f"{code}-c{idx + 1}")
+        out.append({
+            "title": title, "actress": actress, "actress_all": g["actress_all"],
+            "release_date": date, "cover_path": cover_path, "cover_url": cover_url,
+            "source": " · ".join(g["sources"]),
+        })
+
+    # 标出当前合并结果对应的候选；没有精确匹配时默认第一条
+    default_idx = next(
+        (i for i, c in enumerate(out)
+         if c.get("release_date") == merged.get("release_date")
+         and c.get("title") == merged.get("title")),
+        None,
+    )
+    if default_idx is None and out:
+        default_idx = 0
+    for i, c in enumerate(out):
+        c["is_default"] = (i == default_idx)
+    return out
+
+
 def scrape(code):
     """对外主入口：并发抓启用站点，合并字段并下载封面。永不抛异常。
 
@@ -923,6 +1049,8 @@ def scrape(code):
     cover_path, cover_err = download_cover(merged["cover_url"], code)
     if cover_err:
         merged["errors"].append(f"封面: {cover_err}")
+    # 同番号多版本候选（airav 搜索页多条 + 各站点结果），供前端列出封面/年份手动选择
+    candidates = _collect_candidates(results, merged, code, cover_path)
     return {
         "code": code,
         "title": merged["title"],
@@ -933,4 +1061,5 @@ def scrape(code):
         "cover_url": merged["cover_url"],
         "source": merged["source"],
         "errors": merged["errors"],
+        "candidates": candidates,
     }
