@@ -94,13 +94,28 @@
             <button class="btn-primary" id="fetchBtn">抓取信息</button>
           </div>
           <div class="fetch-status" id="fetchStatus" hidden></div>
+          <div class="preview" id="preview" hidden>
+            <img id="previewCover" alt="封面">
+            <div class="preview-info">
+              <div class="preview-title" id="previewTitle"></div>
+              <div class="preview-meta" id="previewMeta"></div>
+            </div>
+          </div>
           <div class="scrape-candidates" id="scrapeCandidates" hidden></div>
         </div>
-        <div class="preview" id="preview" hidden>
-          <img id="previewCover" alt="封面">
-          <div class="preview-info">
-            <div class="preview-title" id="previewTitle"></div>
-            <div class="preview-meta" id="previewMeta"></div>
+        <div class="modal-top-side">
+          <div class="form-item"><label>发行时间</label><input type="date" id="fRelease" max="9999-12-31"></div>
+          <div class="form-item"><label>录入时间</label><input type="date" id="fAdded" max="9999-12-31"></div>
+          <div class="form-item">
+            <label>画面规格</label>
+            <div class="checks">
+              <label><input type="checkbox" id="fRes4K"> 4K</label>
+              <label><input type="checkbox" id="fRes1080"> 1080P</label>
+              <label><input type="checkbox" id="fFps60"> 60fps</label>
+              <label><input type="checkbox" id="fOriginal"> 原盘</label>
+              <label><input type="checkbox" id="fBluray"> 蓝光</label>
+              <label><input type="checkbox" id="fRemux"> Remux</label>
+            </div>
           </div>
         </div>
       </div>
@@ -112,19 +127,6 @@
           <label>演员（多个用逗号分隔）</label>
           <input id="fActress">
           <div class="actress-options" id="actressOptions" hidden></div>
-        </div>
-        <div class="form-item"><label>发行时间</label><input type="date" id="fRelease" max="9999-12-31"></div>
-        <div class="form-item"><label>录入时间</label><input type="date" id="fAdded" max="9999-12-31"></div>
-        <div class="form-item">
-          <label>画面规格</label>
-          <div class="checks">
-            <label><input type="checkbox" id="fRes4K"> 4K</label>
-            <label><input type="checkbox" id="fRes1080"> 1080P</label>
-            <label><input type="checkbox" id="fFps60"> 60fps</label>
-            <label><input type="checkbox" id="fOriginal"> 原盘</label>
-            <label><input type="checkbox" id="fBluray"> 蓝光</label>
-            <label><input type="checkbox" id="fRemux"> Remux</label>
-          </div>
         </div>
         <div class="form-item full"><label>所属栏目</label>
           <select id="fCategory">
